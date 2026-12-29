@@ -1,0 +1,37 @@
+name: Build SUD OS
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -oq SudOS-standalone.zip
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the OS
+        run: |
+          docker buildx build --platform linux/arm64 --output type=tar,dest=raw.tar sud-os
+          python3 ci/repack.py raw.tar sud-os-rootfs-aarch64.tar.gz
+          rm raw.tar
+      - name: Fetch proot
+        run: |
+          sudo apt-get update && sudo apt-get install -y patchelf
+          python3 ci/fetch-proot.py
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Build the APK
+        env:
+          ROOTFS_URL: https://github.com/${{ github.repository }}/releases/download/os-v1/sud-os-rootfs-aarch64.tar.gz
+        run: |
+          gradle assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk SudOS.apk
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view os-v1 >/dev/null 2>&1 || gh release create os-v1 --title "SUD OS 1.0" --notes "SUD OS"
+          gh release upload os-v1 SudOS.apk sud-os-rootfs-aarch64.tar.gz --clobber
